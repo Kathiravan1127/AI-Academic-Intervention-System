@@ -1,0 +1,267 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Academic Intervention Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 30px;
+            background: #f4f6f9;
+            color: #243b53;
+        }
+
+        .card {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+
+        .chart-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+        }
+
+        .chart-card {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+        }
+
+        canvas {
+            max-height: 300px;
+        }
+
+        select, input, button {
+            padding: 10px;
+            margin: 8px 5px 8px 0;
+        }
+
+        button {
+            background: #243b53;
+            color: white;
+            border: none;
+            cursor: pointer;
+            border-radius: 5px;
+        }
+
+        #predictionResult {
+            line-height: 1.8;
+            margin-top: 15px;
+        }
+    </style>
+</head>
+
+<body>
+
+<h1>AI-Powered Academic Intervention System</h1>
+<h2>Student Analytics and ML Prediction Dashboard</h2>
+
+<div class="card">
+    <h3>Student Analytics</h3>
+
+    <label>Select Student:</label>
+
+    <select id="studentSelect" onchange="loadCharts()">
+        <option value="">Select Student</option>
+    </select>
+</div>
+
+<div class="chart-container">
+
+    <div class="chart-card">
+        <h3>Topic-wise Performance</h3>
+        <canvas id="performanceChart"></canvas>
+    </div>
+
+    <div class="chart-card">
+        <h3>Learning Status Distribution</h3>
+        <canvas id="learningChart"></canvas>
+    </div>
+
+    <div class="chart-card">
+        <h3>Intervention Status Distribution</h3>
+        <canvas id="interventionChart"></canvas>
+    </div>
+
+</div>
+
+<div class="card">
+    <h2>Machine Learning Performance Prediction</h2>
+
+    <label>Select Prediction Model:</label>
+
+    <select id="modelType">
+        <option value="original">Post-Assessment Prediction</option>
+        <option value="early">Early Prediction</option>
+    </select>
+
+    <br>
+
+    <label>Enter Test Student Index:</label>
+
+    <input type="number" id="studentIndex" min="0" value="0">
+
+    <button onclick="getPrediction()">Predict Performance</button>
+
+    <div id="predictionResult"></div>
+</div>
+
+<script>
+
+let performanceChart = null;
+let learningChart = null;
+let interventionChart = null;
+
+async function loadStudents() {
+
+    const response = await fetch("/api/students");
+    const students = await response.json();
+
+    const dropdown = document.getElementById("studentSelect");
+
+    students.forEach(student => {
+        const option = document.createElement("option");
+        option.value = student.student_id;
+        option.textContent = student.student_name;
+        dropdown.appendChild(option);
+    });
+}
+
+async function loadCharts() {
+
+    const studentId = document.getElementById("studentSelect").value;
+
+    if (!studentId) return;
+
+    const response = await fetch(
+        "/api/student-report/" + encodeURIComponent(studentId)
+    );
+
+    const records = await response.json();
+
+    if (!response.ok || records.length === 0) {
+        alert("Unable to load student report.");
+        return;
+    }
+
+    const topics = records.map(r => r.topic);
+    const percentages = records.map(r => Number(r.percentage));
+
+    const learningCounts = {
+        "Satisfactory": 0,
+        "Needs Improvement": 0,
+        "Significant Learning Gap": 0
+    };
+
+    const interventionCounts = {
+        "Pending": 0,
+        "In Progress": 0,
+        "Completed": 0
+    };
+
+    records.forEach(record => {
+        if (learningCounts[record.learning_status] !== undefined) {
+            learningCounts[record.learning_status]++;
+        }
+
+        if (interventionCounts[record.status] !== undefined) {
+            interventionCounts[record.status]++;
+        }
+    });
+
+    if (performanceChart) performanceChart.destroy();
+    if (learningChart) learningChart.destroy();
+    if (interventionChart) interventionChart.destroy();
+
+    performanceChart = new Chart(
+        document.getElementById("performanceChart"),
+        {
+            type: "bar",
+            data: {
+                labels: topics,
+                datasets: [{
+                    label: "Performance (%)",
+                    data: percentages
+                }]
+            },
+            options: {
+                responsive: true,
+                scales: {
+                    y: { beginAtZero: true, max: 100 }
+                }
+            }
+        }
+    );
+
+    learningChart = new Chart(
+        document.getElementById("learningChart"),
+        {
+            type: "doughnut",
+            data: {
+                labels: Object.keys(learningCounts),
+                datasets: [{
+                    data: Object.values(learningCounts)
+                }]
+            }
+        }
+    );
+
+    interventionChart = new Chart(
+        document.getElementById("interventionChart"),
+        {
+            type: "pie",
+            data: {
+                labels: Object.keys(interventionCounts),
+                datasets: [{
+                    data: Object.values(interventionCounts)
+                }]
+            }
+        }
+    );
+}
+
+async function getPrediction() {
+
+    const index = document.getElementById("studentIndex").value;
+    const result = document.getElementById("predictionResult");
+
+    if (index === "" || Number(index) < 0 ||
+        !Number.isInteger(Number(index))) {
+        result.innerHTML = "Enter a valid non-negative index.";
+        return;
+    }
+
+    result.innerHTML = "Generating prediction...";
+
+    try {
+        const response = await fetch("/api/predict-model/" + document.getElementById("modelType").value + "/" + index);
+        const data = await response.json();
+
+        if (!response.ok) {
+            result.innerHTML = data.error || "Prediction failed.";
+            return;
+        }
+
+        result.innerHTML = `
+            <h3>Prediction Result</h3>
+            <b>Predicted Grade:</b> ${data.predicted_grade}<br>
+            <b>Support Level:</b> ${data.risk_level}<br>
+            <b>Recommendation:</b> ${data.recommendation}
+        `;
+
+    } catch (error) {
+        result.innerHTML = "Unable to connect to prediction API.";
+    }
+}
+
+loadStudents();
+
+</script>
+
+</body>
+</html>
